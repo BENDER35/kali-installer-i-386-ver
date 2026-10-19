@@ -196,8 +196,10 @@ bootable; only the optional extra checksums are omitted. On hosts with a
 - `PACKAGES` is comma/space split, deduplicated and sorted.
 - `VERSION` defaults to the branch without the `kali-` prefix (`rolling`, `dev`,
   `last_snapshot`) and must not contain spaces or `/` (it is used in the ISO filename).
-- `KFILENAME` pattern: `kali-linux-<version>-installer-<variant>-<arch>.iso`
-  (the `default` variant is omitted from the name).
+- `KFILENAME` pattern: `kali-linux-<version>-installer-<variant>-<arch>[-<host-os-version>].iso`
+  (the `default` variant is omitted from the name; `<host-os-version>` is the
+  `VERSION_ID` from the build host's `/etc/os-release`, e.g. `26.04`, and is
+  omitted when unavailable).
 
 ### 5.2 Host checks and proxy detection
 

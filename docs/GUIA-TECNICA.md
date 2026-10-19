@@ -198,7 +198,10 @@ anfitriones con un `xorriso` compilado con `libjte` (Kali) la opción se deja in
 - `PACKAGES` se separa por comas/espacios, se deduplica y se ordena.
 - `VERSION` por defecto es la rama sin el prefijo `kali-` (`rolling`, `dev`,
   `last_snapshot`) y no puede contener espacios ni `/` (se usa en el nombre de la ISO).
-- Patrón de nombre: `kali-linux-<version>-installer-<variant>-<arch>.iso`
+- Patrón de nombre: `kali-linux-<version>-installer-<variant>-<arch>[-<version-so-anfitrion>].iso`
+  (la variante `default` se omite del nombre; `<version-so-anfitrion>` es el
+  `VERSION_ID` del `/etc/os-release` del anfitrión de compilación, p. ej. `26.04`,
+  y se omite si no está disponible).
   (la variante `default` se omite del nombre).
 
 ### 5.2 Comprobaciones del anfitrión y detección de proxy

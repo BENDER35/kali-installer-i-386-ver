@@ -48,6 +48,12 @@ BUILD_MIRROR="${BUILD_MIRROR:-$DEFAULT_BUILD_MIRROR}"
 DEBUG="${DEBUG:-}"
 HOST_ARCH=$( dpkg --print-architecture 2>/dev/null || true )   # Alt: $( uname -m )
 HOST_DISTRO=                                                    # Filled-in by check_os() ~ kali/debian/ubuntu/other
+HOST_OS_VERSION=                                                # VERSION_ID from /etc/os-release (e.g. "26.04", "2026.2"), used in the ISO filename
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  HOST_OS_VERSION=$( . /etc/os-release && printf '%s' "${VERSION_ID:-}" )
+fi
+HOST_OS_VERSION=$( printf '%s' "${HOST_OS_VERSION}" | tr -cd 'A-Za-z0-9._-' )
 INSTALL_DEPS="${INSTALL_DEPS:-$DEFAULT_INSTALL_DEPS}"
 KALI_HOSTNAME="${KALI_HOSTNAME:-$DEFAULT_KALI_HOSTNAME}"
 KEEP="${KEEP:-$DEFAULT_KEEP}"
@@ -495,6 +501,22 @@ xorriso_supports_jte() {
   return "${_rc}"
 }
 
+## check_installer_available - fail early if the mirror lacks d-i images for ${ARCH}
+check_installer_available() {
+  local _url="${BUILD_MIRROR}dists/${BRANCH}/main/installer-${ARCH}/current/images/SHA256SUMS"
+
+  if ! wget -q --spider --timeout=30 "${_url}" 2>/dev/null; then
+    echo "ERROR: The build mirror does not ship debian-installer images for '${ARCH}'." >&2
+    echo "       Probed URL: ${_url}" >&2
+    echo "       Kali dropped i386 installer images in 2024.4, so kali-rolling has no installer-i386." >&2
+    echo "       Use a mirror/snapshot that still provides installer-${ARCH} (local mirror or archived Kali release)," >&2
+    echo "       or build for an architecture the mirror supports (e.g. -a amd64)." >&2
+    exit 1
+  fi
+
+  debug "Installer images for ${ARCH} are available at ${BUILD_MIRROR}"
+}
+
 ## check_os - check the host
 check_os() {
   HOST_DISTRO="$( detect_distro )"
@@ -529,6 +551,11 @@ check_os() {
     || fail "debian-cd is missing Kali's data ('${KALI_DEBIAN_CD_DATA}'). Install Kali's debian-cd package (e.g. --install-deps)"
 
   ensure_system_python
+
+  ## Fail fast if the selected mirror does not ship debian-installer images for ${ARCH}.
+  ## Kali dropped i386 d-i in 2024.4, so kali-rolling has no installer-i386; without this
+  ## check the build would download ~1 GB of packages before dying with an opaque 404.
+  check_installer_available
 }
 
 ## valid_hostname <name> - check name is letters/digits/hyphens, no leading/trailing hyphen
@@ -789,7 +816,13 @@ unset _pkgs
   || fail_invalid -m "${BUILD_MIRROR}" "must be a URL with no spaces (e.g. http://host/path)"
 
 ## Filename structure for final file
-OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}.iso"
+##   The host's OS version (from /etc/os-release) is appended after <arch> when available,
+##   e.g. kali-linux-rolling-installer-netinst-amd64-26.04.iso
+if [ -n "${HOST_OS_VERSION}" ]; then
+  OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}-${HOST_OS_VERSION}.iso"
+else
+  OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}.iso"
+fi
 OUT_FILENAME="${OUT_FILENAME/-default-/-}"
 
 valid_hostname "${KALI_HOSTNAME}" \
