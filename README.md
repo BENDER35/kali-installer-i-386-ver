@@ -10,6 +10,18 @@ These images can be used to install Kali with various customization during setup
 
 _Build [your Kali](https://www.kali.org/docs/introduction/kali-linux-image-overview/), today!_
 
+> **Fork notes**
+>
+> This repository is a fork that keeps the **i386 (32-bit) support** which upstream Kali
+> dropped (`2e3b683 - Drop last remnants i386 support`). Everything else tracks upstream.
+>
+> This fork also adds first-class support for **Ubuntu** and **Debian** hosts, so the
+> installer can be built without being on Kali itself. See
+> [Build From The Host (Debian / Ubuntu)](#build-from-the-host-debian--ubuntu).
+>
+> - Español: [`README.es.md`](./README.es.md)
+> - Technical guide: [`docs/TECHNICAL-GUIDE.md`](./docs/TECHNICAL-GUIDE.md) / [`docs/GUIA-TECNICA.md`](./docs/GUIA-TECNICA.md)
+
 ## Prerequisites
 
 _We recommend building on a Linux-based host, which matches the desired architecture._
@@ -21,6 +33,24 @@ There are various ways to get ready to use kali-installer build-script. You can 
 
 For `build.sh` to work, it **will require super user access** (e.g. sudo or a rootful container). However, KVM isn't required.
 
+### Supported host operating systems
+
+| Host                                        | Status                     | Notes                                                                                                         |
+| ------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Kali Linux                                  | Supported (native)         | Everything is packaged by Kali.                                                                               |
+| Debian 11/12/13 (`bookworm`/`trixie`/...)    | Supported                  | Needs Kali's `debian-cd`, `simple-cdd` and `kali-archive-keyring` (use `--install-deps`).                     |
+| Ubuntu 22.04 / 24.04 / 26.04+               | Supported (tested 26.04)   | Needs Kali's `debian-cd`, `simple-cdd` and `kali-archive-keyring` (use `--install-deps`).                     |
+| Other Debian derivatives                    | Best effort                | Anything with `ID_LIKE=debian` in `/etc/os-release`; use `--install-deps`.                                    |
+
+`--install-deps` also works around third-party Python installations (Homebrew, pyenv,
+conda, ...) which otherwise shadow the distro's `python3` and break `build-simple-cdd`
+with `ModuleNotFoundError: No module named 'simple_cdd'`.
+
+The script also copes with a `xorriso` that was built **without** Jigdo Template
+Extraction (`libjte`), such as Ubuntu's. In that case it transparently drops the
+`-checksum_algorithm_iso` option from `debian-cd`, so the ISO builds normally (it just
+omits the optional extra checksums). See the [technical guide](./docs/TECHNICAL-GUIDE.md#36-xorriso-compatibility-jigdo-template-extraction).
+
 - - -
 
 First install git, and make sure that the repository is cloned locally:
@@ -28,8 +58,8 @@ First install git, and make sure that the repository is cloned locally:
 ```console
 $ sudo apt-get install --no-install-recommends \
     git ca-certificates
-$ git clone https://gitlab.com/kalilinux/build-scripts/kali-installer.git
-$ cd ./kali-installer/
+$ git clone https://gitlab.com/essential_repos/kali-installer-i-386-ver.git
+$ cd ./kali-installer-i-386-ver/
 ```
 
 ### Build From The Host (Kali)
@@ -49,24 +79,34 @@ $ sudo apt-get install --no-install-recommends \
 
 Now you can use `./build.sh`, which will build a Kali installer ISO straight on your machine.
 
-### Build From The Host (Debian-based, non-Kali)
+### Build From The Host (Debian / Ubuntu)
 
-If you are NOT using Kali as the base OS, you will need to install Kali's `kali-archive-keyring` in order for `simple-cdd` to fetch Kali's packages.
+The easiest way is to let the script install everything it needs. It will use `apt` for
+the distro packages and pull Kali's patched `debian-cd`, `simple-cdd` and
+`kali-archive-keyring` straight from the Kali mirror:
+
+```console
+$ sudo ./build.sh --install-deps --variant netinst
+```
+
+If you prefer to do it by hand, install the base dependencies and then Kali's packages:
 
 ```console
 $ sudo apt-get install --no-install-recommends \
-    wget ca-certificates
-$ wget https://http.kali.org/pool/main/k/kali-archive-keyring/kali-archive-keyring_20YY.X_all.deb
-$ sudo apt-get install ./kali-archive-keyring_*_all.deb
-$ wget https://http.kali.org/pool/main/d/debian-cd/debian-cd_*_all.deb
-$ sudo apt-get install ./debian-cd_*_all.deb
+    ca-certificates wget gzip \
+    cpio mtools dosfstools xorriso reprepro
+$ sudo apt-get install --no-install-recommends \
+    ./kali-archive-keyring_*.deb \
+    ./simple-cdd_*.deb \
+    ./debian-cd_*.deb
 ```
-<!-- Alt: $ dpkg -i ./kali-archive-keyring_20YY.X_all.deb -->
 
-_NOTE: Replace `20YY.X` with the values shown [here, in `kali-archive-keyring`](https://http.kali.org/pool/main/k/kali-archive-keyring/)._
+Download those three `.deb` files from the [Kali pool](https://http.kali.org/kali/pool/)
+(or let `--install-deps` do it, which also verifies their SHA256 sums).
 
-Depending on when you run this, you may also need a certain version of [simple-cdd](https://http.kali.org/kali/pool/main/s/simple-cdd/) _(Package Tracker: [Debian](https://tracker.debian.org/pkg/simple-cdd)/[Kali](https://pkg.kali.org/pkg/simple-cdd))_ and/or [debian-cd](https://http.kali.org/kali/pool/main/d/debian-cd/) _(Package Tracker: [Debian](https://tracker.debian.org/pkg/debian-cd)/[Kali](https://pkg.kali.org/pkg/debian-cd))_.
-<!-- Alt: $ sudo apt-get satisfy --no-install-recommends debian-cd -->
+_NOTE: Debian/Ubuntu's own `debian-cd` does **not** contain Kali's `data/kali-rolling`
+configuration, and their `simple-cdd` may be older than `0.6.10`. Both are detected at
+startup with a clear error message._
 
 - - -
 
@@ -138,6 +178,7 @@ Build options:
                                Supported: amd64 arm64 armhf i386
   -b, --branch BRANCH          Kali branch used to build the image (default: kali-rolling)
                                Supported: kali-rolling kali-dev kali-last-snapshot
+  -i, --install-deps           Install missing build dependencies (Debian/Ubuntu, needs sudo/root)
   -k, --keep                   Keep intermediary build artifacts
   -m, --mirror URL             Mirror used to build the image (default: http://http.kali.org/kali)
   -o, --output DIR             Output directory (default: /home/kali/kali-installer/output)
@@ -162,6 +203,7 @@ Supported environment variables:
 Examples:
   build.sh
   build.sh --branch kali-rolling
+  build.sh --install-deps --variant netinst
   build.sh -b kali-dev -v netinst -a arm64
 ```
 
@@ -171,6 +213,7 @@ _NOTE: Three flags do not share their variable's name: `--mirror` is `BUILD_MIRR
 
 For more information and/or examples, please see:
 
+- [`docs/TECHNICAL-GUIDE.md`](./docs/TECHNICAL-GUIDE.md) (English) / [`docs/GUIA-TECNICA.md`](./docs/GUIA-TECNICA.md) (Español)
 - [kali.org/docs/development/live-build-a-custom-kali-iso/](https://www.kali.org/docs/development/live-build-a-custom-kali-iso/)
 - [kali-preseed-examples](https://gitlab.com/kalilinux/recipes/kali-preseed-examples)
 - [live-build-config-examples](https://gitlab.com/kalilinux/recipes/live-build-config-examples)
@@ -190,6 +233,7 @@ $ sudo ./build.sh
 ┃ # System:
 ┃  * Build environment is host (bare metal)
 ┃  * Host architecture is amd64
+┃  * Host distro is kali
 ┃ # Build:
 ┃  * Branch              : kali-rolling
 ┃  * Build mirror        : http://http.kali.org/kali/
@@ -272,6 +316,20 @@ $ qemu-system-x86_64 \
     -smp cores=4
 ```
 
+## Architecture support
+
+The build script still accepts `i386` (this is what this fork preserves):
+
+```console
+$ sudo ./build.sh --arch i386 --variant netinst
+```
+
+_NOTE: `kali-rolling` no longer publishes `installer-i386` images on the Kali mirror
+(only `amd64`, `arm64` and `armhf`). Building an i386 image therefore needs a mirror
+which still carries the i386 debian-installer bits (e.g. `kali-last-snapshot`, an older
+snapshot, or a local/partial mirror). Without those, the build stops with a clear
+error while fetching the installer._
+
 ## Structure
 
 <!--
@@ -285,6 +343,25 @@ Yes, this is a wrapper, for a wrapper...
 - `./Dockerfile` - the build-helper container
 - `./kali-config/` - the `debian-cd` config tree: `common/` (shared) plus one `installer-*/` directory per variant _(`default`/`everything`/`netinst`/`purple`)_
 - `./simple-cdd/` - the `simple-cdd` profile config _(`profiles/`, `local_packages`, `disc-end-hook`, `simple-cdd.conf`)_
+- `./docs/` - technical guides (English/Spanish)
+- `./packaging/` - reproducible release artifacts (`build-release.sh`: zip + deb)
+- `./README.md` / `./README.es.md` - English / Spanish documentation
+
+## Releases
+
+Every tagged release is published with two assets:
+
+- `kali-installer-i386ver_<version>.zip` - source archive of the tagged commit
+- `kali-installer-i386ver_<version>_all.deb` - Debian package installing the scripts
+  under `/usr/share/kali-installer-i386ver/` (with a `kali-installer-i386ver` wrapper in
+  `/usr/bin`)
+
+You can rebuild both locally:
+
+```console
+$ ./packaging/build-release.sh 2026.10-i386
+$ ls -1 dist/
+```
 
 ## CI Overview
 
@@ -299,5 +376,9 @@ There are a few known limitations of using this build-script:
 
 - [Docker rootless](https://docs.docker.com/engine/security/rootless/) is untested
 - `podman` rootless is not supported at this time, see [Build From Within A Container](#build-from-within-a-container)
+- Building `i386` requires a mirror which still ships `installer-i386` (see [Architecture support](#architecture-support))
+- On Debian/Ubuntu, `--install-deps` needs root/sudo and network access to the Kali mirror
+- When the host's `xorriso` lacks `libjte` (e.g. Ubuntu), the ISO omits the optional
+  `-checksum_algorithm_iso` checksums (handled automatically, see [host operating systems](#supported-host-operating-systems))
 
-_If you find something, [let us know](https://gitlab.com/kalilinux/build-scripts/kali-installer/-/work_items)!_
+_If you find something, [let us know](https://gitlab.com/essential_repos/kali-installer-i-386-ver/-/issues)!_

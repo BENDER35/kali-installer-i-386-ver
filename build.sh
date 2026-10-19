@@ -35,6 +35,7 @@ cd "$( dirname "$( readlink -f "${BASH_SOURCE[0]}" )" )"
 DEFAULT_ARCH="amd64"
 DEFAULT_BRANCH="kali-rolling"
 DEFAULT_BUILD_MIRROR="http://http.kali.org/kali"
+DEFAULT_INSTALL_DEPS="false"
 DEFAULT_KALI_HOSTNAME="kali"
 DEFAULT_KEEP="false"
 DEFAULT_OUT_DIR="${PWD}/output"
@@ -46,6 +47,8 @@ BRANCH="${BRANCH:-$DEFAULT_BRANCH}"
 BUILD_MIRROR="${BUILD_MIRROR:-$DEFAULT_BUILD_MIRROR}"
 DEBUG="${DEBUG:-}"
 HOST_ARCH=$( dpkg --print-architecture 2>/dev/null || true )   # Alt: $( uname -m )
+HOST_DISTRO=                                                    # Filled-in by check_os() ~ kali/debian/ubuntu/other
+INSTALL_DEPS="${INSTALL_DEPS:-$DEFAULT_INSTALL_DEPS}"
 KALI_HOSTNAME="${KALI_HOSTNAME:-$DEFAULT_KALI_HOSTNAME}"
 KEEP="${KEEP:-$DEFAULT_KEEP}"
 OUT_DIR="${OUT_DIR:-$DEFAULT_OUT_DIR}"
@@ -68,6 +71,12 @@ SUPPORTED_ARCHITECTURES="amd64 arm64 armhf i386"
 SUPPORTED_BRANCHES="kali-rolling kali-dev kali-last-snapshot"
 SUPPORTED_VARIANTS=$( for d in ./kali-config/installer-*/; do d="${d%/}"; echo "${d##*/installer-}"; done | paste -sd' ' )
 
+## Minimum package versions the build relies on, and where Kali patches debian-cd
+##   See: ./README.md  &  ./docs/
+MIN_DEBIAN_CD="3.2.1+kali1"
+MIN_SIMPLE_CDD="0.6.10"
+KALI_DEBIAN_CD_DATA="/usr/share/debian-cd/data/${DEFAULT_BRANCH}"
+
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 #
@@ -86,6 +95,7 @@ Build options:
                                Supported: ${SUPPORTED_ARCHITECTURES}
   -b, --branch BRANCH          Kali branch used to build the ${PLATFORM} (default: $( b "${DEFAULT_BRANCH}" ))
                                Supported: ${SUPPORTED_BRANCHES}
+  -i, --install-deps           Install missing build dependencies (Debian/Ubuntu, needs sudo/root)
   -k, --keep                   Keep intermediary build artifacts
   -m, --mirror URL             Mirror used to build the ${PLATFORM} (default: $( b "${DEFAULT_BUILD_MIRROR}" ))
   -o, --output DIR             Output directory (default: $( b "${DEFAULT_OUT_DIR}" ))
@@ -110,6 +120,7 @@ Supported environment variables:
 Examples:
   $( basename "${0}" )
   $( basename "${0}" ) --branch kali-rolling
+  $( basename "${0}" ) --install-deps --variant netinst
   $( basename "${0}" ) -b kali-dev -v netinst -a arm64
 EOF
   exit 0
@@ -313,6 +324,14 @@ create_image() {
   debug "Stage [1/3] - Clean up"
   cleanup_fs force
 
+  ## simple-cdd validates kali-archive-keyring with `gpg --no-default-keyring --keyring FILE`.
+  ## GnuPG >= 2.4 (Debian 13+, Ubuntu 24.04+) enables keyboxd by default, which ignores
+  ## --keyring and makes that check fail ("keydb_search_first failed"). A pristine,
+  ## private GNUPGHOME keeps the build working on Ubuntu and modern Debian.
+  GNUPGHOME="${PWD}/simple-cdd/tmp/gnupg"
+  export GNUPGHOME
+  vrun mkdir -p -m 700 "${GNUPGHOME}"
+
   #
   ## Config
   #
@@ -325,6 +344,16 @@ create_image() {
 
   ## Keep 686-pae udebs as we changed the default from 686 to 686-pae in the debian-installer images
   vrun sed -i -e '/686-pae/d' "simple-cdd/debian-cd/data/${BRANCH}/exclude-udebs-i386"
+
+  ## debian-cd's Makefile enables `-checksum_algorithm_iso` by default, which needs
+  ## a xorriso built with Jigdo Template Extraction (libjte). Kali ships such a
+  ## xorriso, but Ubuntu does not, and the `make images` step then aborts with:
+  ##   xorriso : FAILURE : Jigdo Template Extraction was not enabled at compile time
+  ## Those checksums are not needed for a bootable ISO, so drop the flag when unsupported.
+  if ! xorriso_supports_jte; then
+    warn "xorriso lacks Jigdo Template Extraction (libjte); dropping '-checksum_algorithm_iso' from debian-cd"
+    vrun sed -i -E '/^export MKISOFS_OPTS=/ s/[[:space:]]+-checksum_algorithm_iso[[:space:]]+[^[:space:]]+//' "simple-cdd/debian-cd/Makefile"
+  fi
 
   ## Configure the kali profile with the packages we want
   vrun grep -v '^#' "kali-config/installer-${VARIANT}/packages" | tee ./simple-cdd/profiles/kali.downloads
@@ -418,20 +447,88 @@ create_image() {
   vrun mv -fv ./simple-cdd/images/kali-*.iso "${OUT_DIR}/${OUT_FILENAME}"
 }
 
-## check_os - check the host
-check_os() {
-  if grep -q -e "^ID=debian" -e "^ID_LIKE=debian" /usr/lib/os-release; then
-    # shellcheck disable=SC1091
-    debug "OS: $( . /usr/lib/os-release && echo "${NAME}" "${VERSION}" )"
-  elif [ -e /etc/debian_version ]; then
-    debug "OS: $( cat /etc/debian_version )"
-  else
-    fail "Non Debian-based OS"
+## ensure_system_python - prefer the distro's python3, which owns simple-cdd's modules
+##   Distros install python modules in /usr/lib/python3/dist-packages, which is only
+##   on the distro python's search path. If a third-party python3 (brew/pyenv/conda)
+##   comes first in ${PATH}, build-simple-cdd dies with:
+##     ModuleNotFoundError: No module named 'simple_cdd'
+ensure_system_python() {
+  command -v python3 >/dev/null 2>&1 \
+    || fail "python3 not found (try: $( basename "${0}" ) --install-deps)"
+
+  python3 -c 'import simple_cdd' >/dev/null 2>&1 \
+    && return 0
+
+  if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import simple_cdd' >/dev/null 2>&1; then
+    debug "Third-party python3 found ('$( command -v python3 )'); using /usr/bin/python3 instead"
+    PATH="/usr/bin:${PATH}"
+    export PATH
+    hash -r
+    return 0
   fi
 
+  fail "python3 cannot import simple_cdd. Install the distro's simple-cdd package (e.g. --install-deps)"
+}
+
+## xorriso_supports_jte - return 0 if the host's xorriso was built with Jigdo
+##   Template Extraction (libjte). debian-cd's Makefile enables
+##   `-checksum_algorithm_iso` by default, which is only available when xorriso
+##   was compiled with libjte. Kali ships that, Ubuntu does not, and the
+##   debian-cd build then aborts with:
+##     xorriso : FAILURE : Jigdo Template Extraction was not enabled at compile time
+xorriso_supports_jte() {
+  local _tmpdir=
+  local _rc=
+
+  command -v xorriso >/dev/null 2>&1 \
+    || return 1
+
+  _tmpdir=$( mktemp -d ) \
+    || return 1
+
+  : > "${_tmpdir}/probe"
+  xorriso -as mkisofs -quiet -checksum_algorithm_iso sha256 \
+    -o "${_tmpdir}/probe.iso" "${_tmpdir}" >/dev/null 2>&1
+  _rc=${?}
+
+  rm -rf "${_tmpdir}"
+  return "${_rc}"
+}
+
+## check_os - check the host
+check_os() {
+  HOST_DISTRO="$( detect_distro )"
+
+  case "${HOST_DISTRO}" in
+    kali|debian|ubuntu)
+      # shellcheck disable=SC1091
+      debug "OS: $( . /etc/os-release && echo "${NAME:-}" "${VERSION:-}" ) [${HOST_DISTRO}]"
+      ;;
+    *)
+      if [ -e /etc/debian_version ]; then
+        debug "OS: $( cat /etc/debian_version ) [debian-like]"
+      else
+        fail "Non Debian-based OS (supported: Kali, Debian, Ubuntu)"
+      fi
+      ;;
+  esac
+
   ## See: ./README.md
-  require_package debian-cd "3.2.1+kali1"
-  require_package simple-cdd "0.6.10"
+  if ! has_package debian-cd "${MIN_DEBIAN_CD}" || \
+     ! has_package simple-cdd "${MIN_SIMPLE_CDD}"; then
+    if [ "${INSTALL_DEPS}" = "true" ]; then
+      install_deps
+    fi
+  fi
+
+  require_package debian-cd "${MIN_DEBIAN_CD}"
+  require_package simple-cdd "${MIN_SIMPLE_CDD}"
+
+  ## debian-cd has to be Kali's patched copy, Debian/Ubuntu stock does not ship Kali's data
+  [ -d "${KALI_DEBIAN_CD_DATA}" ] \
+    || fail "debian-cd is missing Kali's data ('${KALI_DEBIAN_CD_DATA}'). Install Kali's debian-cd package (e.g. --install-deps)"
+
+  ensure_system_python
 }
 
 ## valid_hostname <name> - check name is letters/digits/hyphens, no leading/trailing hyphen
@@ -481,12 +578,131 @@ require_package() {
   _pkg_version=$( dpkg-query -f '${Version}' -W "${_pkg}" 2>/dev/null || true )
 
   if [ -z "${_pkg_version}" ]; then
-    fail "You need ${_pkg} (>= ${_required_version}), but it is not installed"
+    fail "You need ${_pkg} (>= ${_required_version}), but it is not installed (try: $( basename "${0}" ) --install-deps)"
   elif dpkg --compare-versions "${_pkg_version}" lt "${_required_version}"; then
-    fail "You need ${_pkg} (>= ${_required_version}), you have ${_pkg_version}"
+    fail "You need ${_pkg} (>= ${_required_version}), you have ${_pkg_version} (try: $( basename "${0}" ) --install-deps)"
   else
     debug "Passing: ${_pkg} (>= ${_required_version}), you have ${_pkg_version}"
   fi
+}
+
+## has_package <pkg> <version> - return 0 if package is installed and meets the minimum version
+has_package() {
+  local _pkg_version=
+
+  _pkg_version=$( dpkg-query -f '${Version}' -W "${1}" 2>/dev/null || true )
+  [ -n "${_pkg_version}" ] || return 1
+  ! dpkg --compare-versions "${_pkg_version}" lt "${2}"
+}
+
+## detect_distro - print a normalized distro name: kali / debian / ubuntu / other
+detect_distro() {
+  local _id=
+  local _id_like=
+
+  if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    _id=$( . /etc/os-release && echo "${ID:-}" )
+    # shellcheck disable=SC1091
+    _id_like=$( . /etc/os-release && echo "${ID_LIKE:-}" )
+  fi
+
+  case "${_id}" in
+    kali|debian|ubuntu)
+      echo "${_id}"
+      ;;
+    *)
+      ## Derivatives (e.g. Kali's own derivatives, Mint, Pop!_OS, ...) via ID_LIKE
+      # shellcheck disable=SC2086  # ${_id_like} is intentionally word-split
+      case " ${_id_like} " in
+        *" kali "*)   echo "kali" ;;
+        *" debian "*) echo "debian" ;;
+        *" ubuntu "*) echo "ubuntu" ;;
+        *)            echo "other" ;;
+      esac
+      ;;
+  esac
+}
+
+## download_kali_pkg <pkg> <destdir> - fetch a package .deb from Kali's mirror, print its path
+##   ...used on Debian/Ubuntu, where Kali's patched simple-cdd/debian-cd are not packaged
+download_kali_pkg() {
+  local _pkg="${1}"
+  local _destdir="${2}"
+  local _index="${BUILD_MIRROR}dists/${DEFAULT_BRANCH}/main/binary-amd64/Packages.gz"
+  local _record='' _filename='' _sha256='' _out=''
+
+  _record=$( wget -qO- "${_index}" | gzip -dc \
+               | awk -v RS= "/(^|\n)Package: ${_pkg}\n/" ) \
+    || fail "Unable to read Kali's package index (${_index})"
+  _filename=$( echo "${_record}" | awk '/^Filename:/ { print $2; exit }' )
+  _sha256=$(   echo "${_record}" | awk '/^SHA256:/   { print $2; exit }' )
+
+  [ -n "${_filename}" ] && [ -n "${_sha256}" ] \
+    || fail "Could not find '${_pkg}' in Kali's package index (${_index})"
+
+  mkdir -pv "${_destdir}"
+  _out="${_destdir}/${_filename##*/}"
+  vrun wget -nv -O "${_out}" "${BUILD_MIRROR}${_filename}"
+  echo "${_sha256}  ${_out}" | sha256sum -c - >/dev/null \
+    || fail "Checksum mismatch for '${_pkg}' (${_out})"
+  echo "${_out}"
+}
+
+## install_deps - install the build dependencies (apt; uses sudo when not root)
+install_deps() {
+  local _distro="${HOST_DISTRO:-$( detect_distro )}"
+  local _root=()
+  local _tmp=
+  local _debs=()
+
+  command -v apt-get >/dev/null 2>&1 \
+    || fail "--install-deps requires apt (Debian-based OS)"
+
+  if [ "$( id -u )" -ne 0 ]; then
+    command -v sudo >/dev/null 2>&1 \
+      || fail "--install-deps requires root (or sudo), to install packages"
+    _root=( sudo )
+  fi
+
+  ## Packages required on any Debian-based OS, pulled from the host's own repos
+  vrun "${_root[@]}" apt-get update
+  vrun env DEBIAN_FRONTEND=noninteractive "${_root[@]}" \
+    apt-get install --quiet --yes --no-install-recommends \
+      ca-certificates \
+      wget \
+      gzip \
+      cpio \
+      mtools \
+      dosfstools \
+      xorriso \
+      reprepro
+
+  if [ "${_distro}" = "kali" ]; then
+    ## On Kali, everything is packaged
+    vrun env DEBIAN_FRONTEND=noninteractive "${_root[@]}" \
+      apt-get install --quiet --yes --no-install-recommends \
+        simple-cdd \
+        debian-cd \
+        kali-archive-keyring
+    return 0
+  fi
+
+  ## On other Debian-based OSes (e.g. Debian, Ubuntu), Kali's patched
+  ## simple-cdd & debian-cd (+ the archive keyring) are not packaged,
+  ## so pull the .debs straight from Kali's mirror instead.
+  _tmp="$( mktemp -d )"
+
+  _debs+=( "$( download_kali_pkg kali-archive-keyring "${_tmp}" )" )
+  ## wget is used later on by debian-cd
+  _debs+=( "$( download_kali_pkg simple-cdd "${_tmp}" )" )
+  _debs+=( "$( download_kali_pkg debian-cd "${_tmp}" )" )
+
+  ## "apt-get install ./*.deb" (rather than "dpkg -i") also pulls in any missing dependency
+  vrun env DEBIAN_FRONTEND=noninteractive "${_root[@]}" \
+    apt-get install --quiet --yes --no-install-recommends "${_debs[@]}"
+
+  vrun rm -rfv "${_tmp}"
 }
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -499,7 +715,7 @@ while [ "${#}" -gt 0 ]; do
   ## "Fix" any user-input
   case "${1}" in
     ## Boolean flags, behave as if the user just toggled them
-    --help=*|--keep=*)
+    --help=*|--install-deps=*|--keep=*)
         set -- "${1%%=*}" "${@:2}" ;;
     ## Pre-normalize, drop "=".
     ##   E.g.: "--foo=bar" -> "--foo bar"
@@ -512,6 +728,7 @@ while [ "${#}" -gt 0 ]; do
     -b|--branch)           require_arg "${1}" "${2:-}"; BRANCH="${2}";               shift 2 ;;
     -h|--help)             display_help ;;
     -H|--hostname)         require_arg "${1}" "${2:-}"; KALI_HOSTNAME="${2}";        shift 2 ;;
+    -i|--install-deps)     INSTALL_DEPS=true;                                        shift ;;
     -k|--keep)             KEEP=true;                                                shift ;;
     -m|--mirror)           require_arg "${1}" "${2:-}"; BUILD_MIRROR="${2}";         shift 2 ;;
     -o|--output)           require_arg "${1}" "${2:-}"; OUT_DIR="${2}";              shift 2 ;;
@@ -649,6 +866,7 @@ point "Building a Kali Linux $( b "${PROJECT} ${PLATFORM}" ) for $( b "${ARCH}" 
 echo "# System:"
 point "Build environment is $( b "${_env}" )"
 point "Host architecture is $( b "${HOST_ARCH}" )${_cross_build}"
+point "Host distro is $( b "${HOST_DISTRO:-unknown}" )"
 
 echo "# Build:"
 point "Branch              : $( b "${BRANCH}" )"
