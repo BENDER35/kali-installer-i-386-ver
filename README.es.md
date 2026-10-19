@@ -52,6 +52,21 @@ El script también se adapta a un `xorriso` compilado **sin** Jigdo Template Ext
 `-checksum_algorithm_iso` de `debian-cd`, de modo que la ISO se genera con normalidad
 (sólo se omiten las sumas de verificación extra opcionales). Véase la [guía técnica](./docs/GUIA-TECNICA.md#36-compatibilidad-con-xorriso-jigdo-template-extraction).
 
+### Mirrors y el componente `debian-installer`
+
+El script obtiene **tanto** el pool de paquetes como las imágenes `debian-installer`
+(d-i) de `BUILD_MIRROR` (por defecto `http://http.kali.org/kali`). Todos los mirrors
+estándar de Kali incluyen `debian-installer` para `amd64`, `arm64` y `armhf`, así que
+el valor por defecto funciona directamente para esas arquitecturas.
+
+`i386` es distinto: Kali abandonó las imágenes de instalador i386 en 2024.4, por lo que
+**ningún mirror público de Kali ofrece actualmente `installer-i386`** (comprobado en
+`http.kali.org`, `old.kali.org` y `archive.kali.org`, para las versiones 2023.4 … 2024.3
+y para `kali-rolling`/`kali-dev`/`kali-last-snapshot`). El script lo detecta desde el
+principio y falla con un mensaje claro en vez de descargar ~1 GB primero. Para compilar
+un netinst i386 debes apuntar `--mirror` / `BUILD_MIRROR` a un mirror o archivo local
+que todavía contenga `dists/<rama>/main/installer-i386/current/images/`.
+
 - - -
 
 Primero instala git y asegúrate de clonar el repositorio localmente:

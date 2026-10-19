@@ -48,7 +48,8 @@ BUILD_MIRROR="${BUILD_MIRROR:-$DEFAULT_BUILD_MIRROR}"
 DEBUG="${DEBUG:-}"
 HOST_ARCH=$( dpkg --print-architecture 2>/dev/null || true )   # Alt: $( uname -m )
 HOST_DISTRO=                                                    # Filled-in by check_os() ~ kali/debian/ubuntu/other
-HOST_OS_VERSION=                                                # VERSION_ID from /etc/os-release (e.g. "26.04", "2026.2"), used in the ISO filename
+HOST_OS_VERSION=                                                # VERSION_ID from /etc/os-release (e.g. "26.04", "2026.2"), fallback for the ISO filename
+KALI_VERSION=                                                   # Kali version actually shipped in the mirror (base-files), e.g. "2026.3.1"
 if [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
   HOST_OS_VERSION=$( . /etc/os-release && printf '%s' "${VERSION_ID:-}" )
@@ -815,15 +816,30 @@ unset _pkgs
 [[ "${BUILD_MIRROR}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]+$ ]] \
   || fail_invalid -m "${BUILD_MIRROR}" "must be a URL with no spaces (e.g. http://host/path)"
 
+## Resolve the Kali version actually shipped in this mirror (base-files package),
+## so the ISO filename reflects the Kali release being installed, e.g. 2026.3.1.
+if [ -z "${KALI_VERSION}" ] && command -v wget >/dev/null 2>&1; then
+  KALI_VERSION=$( wget -qO- --timeout=30 "${BUILD_MIRROR}dists/${BRANCH}/main/binary-${ARCH}/Packages.gz" 2>/dev/null \
+                    | gzip -dc 2>/dev/null \
+                    | sed -n '/^Package: base-files$/,/^$/p' \
+                    | awk '/^Version:/ { print $2; exit }' )
+  # strip epoch (e.g. "1:2026.3.1" -> "2026.3.1")
+  KALI_VERSION="${KALI_VERSION#*:}"
+  KALI_VERSION=$( printf '%s' "${KALI_VERSION}" | tr -cd 'A-Za-z0-9._-' )
+fi
+
 ## Filename structure for final file
-##   The host's OS version (from /etc/os-release) is appended after <arch> when available,
-##   e.g. kali-linux-rolling-installer-netinst-amd64-26.04.iso
-if [ -n "${HOST_OS_VERSION}" ]; then
-  OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}-${HOST_OS_VERSION}.iso"
+##   Prefer the Kali version shipped in the mirror; fall back to the build host's
+##   OS version (from /etc/os-release); then omit the suffix entirely.
+##   e.g. kali-linux-rolling-installer-netinst-amd64-2026.3.1.iso
+_ISO_VERSION="${KALI_VERSION:-${HOST_OS_VERSION}}"
+if [ -n "${_ISO_VERSION}" ]; then
+  OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}-${_ISO_VERSION}.iso"
 else
   OUT_FILENAME="kali-linux-${VERSION,,}-${PROJECT,,}-${VARIANT,,}-${ARCH,,}.iso"
 fi
 OUT_FILENAME="${OUT_FILENAME/-default-/-}"
+unset _ISO_VERSION
 
 valid_hostname "${KALI_HOSTNAME}" \
   || fail_invalid -H "${KALI_HOSTNAME}" "must contain only letters, digits and hyphens"

@@ -51,6 +51,21 @@ Extraction (`libjte`), such as Ubuntu's. In that case it transparently drops the
 `-checksum_algorithm_iso` option from `debian-cd`, so the ISO builds normally (it just
 omits the optional extra checksums). See the [technical guide](./docs/TECHNICAL-GUIDE.md#36-xorriso-compatibility-jigdo-template-extraction).
 
+### Mirrors and the `debian-installer` component
+
+The script fetches **both** the package pool and the `debian-installer` (d-i) images from
+`BUILD_MIRROR` (default `http://http.kali.org/kali`). Every standard Kali mirror ships
+`debian-installer` for `amd64`, `arm64` and `armhf`, so the default works out of the box
+for those architectures.
+
+`i386` is different: Kali dropped i386 installer images in 2024.4, so **no public Kali
+mirror currently provides `installer-i386`** (verified against `http.kali.org`,
+`old.kali.org` and `archive.kali.org`, for releases 2023.4 … 2024.3 and for
+`kali-rolling`/`kali-dev`/`kali-last-snapshot`). The script detects this up front and
+fails fast with a clear message instead of downloading ~1 GB first. To build an i386
+netinst you must point `--mirror` / `BUILD_MIRROR` at a mirror or local archive that
+still contains `dists/<branch>/main/installer-i386/current/images/`.
+
 - - -
 
 First install git, and make sure that the repository is cloned locally:
