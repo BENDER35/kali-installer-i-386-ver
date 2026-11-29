@@ -1,0 +1,65 @@
+# Guía didáctica: Kali-Installer Build-Script
+
+[Español](README.md) · [English](README_EN.md) · [Bable/Asturianu](README_AST.md) · [Guía ES](GUIA_DIDACTICA.md) · [Guía EN](GUIA_DIDACTICA_EN.md) · [Guía AST](GUIA_DIDACTICA_AST.md)
+
+## Objetivo
+
+Aprender a usar `build-in-container.sh` paso a paso, entender qué hace cada opción y saber comprobar el resultado.
+
+## Antes de empezar
+
+Kali Linux installer ISO builder, via simple-cdd (with debian-cd).
+
+## Paso 1. Preparar el entorno
+
+```bash
+git clone https://github.com/kali-installer-i-386-ver.git
+cd kali-installer-i-386-ver
+chmod +x build-in-container.sh
+```
+
+## Paso 2. Probar sin efectos
+
+Ejecuta primero el modo de ayuda o simulación (si existe) y lee la salida:
+
+```bash
+./build-in-container.sh --help
+```
+
+## Paso 3. Ejecutar un caso real
+
+```bash
+git ca-certificates
+simple-cdd debian-cd \
+cpio \
+mtools \
+dosfstools \
+```
+
+## Paso 4. Verificar
+
+- Revisa los archivos generados y la salida por terminal.
+- Comprueba que no se han modificado archivos inesperados con `git status`.
+- Si algo falla, vuelve a ejecutar con `--help` y revisa los requisitos.
+
+## Ejercicios propuestos
+
+1. Ejecuta el script con cada opción principal y anota la diferencia.
+2. Cambia un parámetro y explica cómo cambia el resultado.
+3. Restaura el estado inicial con `git checkout -- .`.
+
+## Solución de problemas
+
+| Síntoma | Acción |
+|---|---|
+| `Permission denied` | `chmod +x build-in-container.sh` |
+| Falta un módulo de Python | `python3 -m pip install <módulo>` |
+| El espejo no sincroniza | Comprueba los secretos `GITLAB_TOKEN` / `GH_TOKEN` |
+
+## Glosario
+
+- **script**: archivo con instrucciones para automatizar una tarea.
+- **espejo**: copia idéntica del repositorio en otra plataforma.
+- **dry-run**: simulación que no modifica nada.
+
+Para más contexto: Kali Linux installer ISO builder, via simple-cdd (with debian-cd)..
