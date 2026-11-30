@@ -397,3 +397,17 @@ There are a few known limitations of using this build-script:
   `-checksum_algorithm_iso` checksums (handled automatically, see [host operating systems](#supported-host-operating-systems))
 
 _If you find something, [let us know](https://gitlab.com/essential_repos/kali-installer-i-386-ver/-/issues)!_
+
+## Uso en Windows
+
+- **WSL2 (recomendado):** `wsl --install`, después abre Ubuntu y ejecuta los scripts `.sh` como en Linux.
+- **PowerShell nativo:** los scripts de espejo tienen versión `.ps1` en `scripts/`:
+
+```powershell
+$env:GITLAB_TOKEN = "tu-token-de-gitlab"
+.\scripts\mirror-to-gitlab.ps1
+$env:GH_TOKEN = "tu-token-de-github"
+.\scripts\mirror-to-github.ps1
+```
+
+- Si el script principal solo existe en Bash, ejecútalo desde WSL o Git Bash.
