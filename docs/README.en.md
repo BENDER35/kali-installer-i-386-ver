@@ -1,5 +1,7 @@
 # kali-installer-i-386-ver
 
+![Logo](logo.svg)
+
 Project **kali-installer-i-386-ver**, available for Linux, Windows, Android (APK) and Termux.
 
 - Source: https://github.com/BENDER35/kali-installer-i-386-ver
